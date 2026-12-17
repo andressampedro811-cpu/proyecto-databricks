@@ -29,7 +29,8 @@ total_archivos_cargados = 0
 resumen = []
 
 for tabla in ["clientes", "productos", "ventas"]:
-    antes = spark.sql(f"SELECT COUNT(*) AS n FROM {CATALOGO}.bronce.{tabla}").first()["n"]
+    # No se cuentan filas antes: una tabla recién creada no tiene columnas y no se puede leer.
+    # COPY INTO devuelve cuántas filas insertó en esta ejecución.
     resultado = spark.sql(f"""
         COPY INTO {CATALOGO}.bronce.{tabla}
         FROM (
@@ -40,14 +41,20 @@ for tabla in ["clientes", "productos", "ventas"]:
         FORMAT_OPTIONS ('header' = 'true', 'mergeSchema' = 'true')
         COPY_OPTIONS ('mergeSchema' = 'true')
     """).collect()
-    despues = spark.sql(f"SELECT COUNT(*) AS n FROM {CATALOGO}.bronce.{tabla}").first()["n"]
-    nuevas = despues - antes
-    archivos = spark.sql(f"SELECT COUNT(DISTINCT _archivo) AS n FROM {CATALOGO}.bronce.{tabla}").first()["n"]
-    resumen.append((tabla, antes, despues, nuevas, archivos))
+    nuevas = resultado[0]["num_inserted_rows"] if resultado else 0
+
+    # Ahora la tabla ya tiene columnas si se cargó al menos un archivo alguna vez
+    try:
+        total = spark.table(f"{CATALOGO}.bronce.{tabla}").count()
+        archivos = spark.table(f"{CATALOGO}.bronce.{tabla}").select("_archivo").distinct().count()
+    except Exception:
+        total, archivos = 0, 0   # todavía no ha llegado ningún archivo a esta carpeta
+
+    resumen.append((tabla, int(nuevas), int(total), int(archivos)))
     if nuevas > 0:
         total_archivos_cargados += 1
 
-df = spark.createDataFrame(resumen, "Tabla string, FilasAntes long, FilasDespues long, FilasNuevas long, ArchivosEnBronce long")
+df = spark.createDataFrame(resumen, "Tabla string, FilasNuevasEstaEjecucion long, FilasEnBronce long, ArchivosEnBronce long")
 display(df)
 
 # COMMAND ----------
